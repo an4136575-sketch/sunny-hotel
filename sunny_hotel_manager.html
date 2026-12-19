@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Sunny Hotel Manager</title>
+<style>
+:root{--ink:#273044;--gold:#ffc857;--cream:#fff6df;--green:#54c878}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#d8e9df;font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:var(--ink)}
+#game{display:block;width:100vw;height:100vh;touch-action:none;background:#b8d8c5}
+.hud{position:fixed;z-index:5;left:12px;top:12px;display:flex;gap:8px;align-items:flex-start;pointer-events:none}
+.pill,.quest,.panel,.iconbtn{background:rgba(255,250,235,.94);border:2px solid #fff;box-shadow:0 4px 14px #26384a2a;border-radius:14px}
+.pill{padding:8px 12px;font-weight:800;font-size:14px}.pill span{color:#299a56}
+.quest{position:fixed;z-index:5;right:12px;top:12px;padding:10px 13px;max-width:230px;font-size:12px;font-weight:700}
+.quest small{display:block;color:#788091;font-weight:600;margin-bottom:3px}
+.actions{position:fixed;z-index:6;right:12px;bottom:14px;display:flex;gap:8px}
+button{font:inherit;border:0;cursor:pointer;color:var(--ink);font-weight:800}
+.iconbtn{padding:10px 12px;background:#fff8e8}
+.panel{position:fixed;z-index:10;left:50%;top:50%;transform:translate(-50%,-50%);width:min(390px,calc(100vw - 28px));max-height:80vh;overflow:auto;padding:16px;display:none}
+.panel.open{display:block}.panel h2{margin:0 0 8px;font-size:21px}.panel p{font-size:13px;color:#667085;margin:4px 0 12px}
+.shoprow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid #eadfc7}
+.shoprow b{display:block;font-size:14px}.shoprow small{display:block;color:#788091;font-size:11px}
+.buy{background:#51c879;color:#fff;border-radius:10px;padding:8px 11px;white-space:nowrap}.buy:disabled{background:#b7bdc4;cursor:not-allowed}
+.close{float:right;background:#f2e8d5;border-radius:9px;padding:5px 9px}
+.hint{position:fixed;z-index:4;left:50%;bottom:14px;transform:translateX(-50%);background:#263044d9;color:#fff;border-radius:20px;padding:7px 12px;font-size:11px;white-space:nowrap;pointer-events:none}
+@media(min-width:700px){.hud{left:20px;top:18px}.quest{right:20px;top:18px}.actions{right:20px;bottom:20px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud">
+ <div class="pill">💰 <span id="cash">120</span></div>
+ <div class="pill">🏨 <span id="stars">★</span></div>
+</div>
+<div class="quest"><small>NHIỆM VỤ TIẾP THEO</small><div id="quest">Đón vị khách đầu tiên</div></div>
+<div class="actions">
+ <button class="iconbtn" id="hrBtn">👥 Nhân sự</button>
+ <button class="iconbtn" id="upBtn">⬆️ Nâng cấp</button>
+ <button class="iconbtn" id="soundBtn">🔊</button>
+</div>
+<div class="hint" id="hint">WASD / phím mũi tên hoặc chạm-kéo để di chuyển · Tự động làm việc khi đứng đúng ô</div>
+<div class="panel" id="hrPanel"><button class="close" data-close>Đóng ✕</button><h2>👥 Bảng nhân sự</h2><p>Thuê đội ngũ hỗ trợ khách sạn tự động.</p><div id="hrItems"></div></div>
+<div class="panel" id="upPanel"><button class="close" data-close>Đóng ✕</button><h2>⬆️ Nâng cấp khách sạn</h2><p>Nâng cấp để phục vụ nhanh hơn và tăng doanh thu.</p><div id="upItems"></div></div>
+<div class="panel" id="resetPanel"><h2>Chơi lại?</h2><p>Xóa tiến trình đã lưu trên thiết bị này?</p><button class="buy" id="confirmReset">Reset trò chơi</button> <button class="close" data-close>Hủy</button></div>
+<canvas id="fx" style="position:fixed;inset:0;pointer-events:none;z-index:3"></canvas>
+<script>
+(()=>{
+'use strict';
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d'),fx=document.getElementById('fx'),fctx=fx.getContext('2d');
+let W=innerWidth,H=innerHeight,D=Math.min(2,devicePixelRatio||1);
+function resize(){W=innerWidth;H=innerHeight;canvas.width=W*D;canvas.height=H*D;fx.width=W*D;fx.height=H*D;canvas.style.width=fx.style.width=W+'px';canvas.style.height=fx.style.height=H+'px';ctx.setTransform(D,0,0,D,0,0);fctx.setTransform(D,0,0,D,0,0)}
+addEventListener('resize',resize);resize();
+const $=id=>document.getElementById(id);
+const defaults={cash:120,rooms:1,cleaner:false,receptionist:false,speed:1,capacity:1,rate:1,cleanerLv:1,stars:1,cafe:false,pool:false,parking:false,served:0,tip:0};
+let save={...defaults};try{const s=JSON.parse(localStorage.getItem('sunnyHotelSave'));if(s)save={...defaults,...s}}catch(e){}
+function persist(){localStorage.setItem('sunnyHotelSave',JSON.stringify(save));ui()}
+const roomDefs=[
+ {x:0,y:0,label:'Phòng 1',cost:0},
+ {x:1,y:0,label:'Phòng 2',cost:180},
+ {x:2,y:0,label:'Phòng 3',cost:350},
+ {x:0,y:1,label:'Phòng 4',cost:550},
+ {x:1,y:1,label:'Phòng 5',cost:800}
+];
+const rooms=roomDefs.map((r,i)=>({ ...r,unlocked:i<save.rooms,dirty:false,occupied:false,needsPaper:false,guest:null,clean:1,paper:1 }));
+let player={x:0,y:0,tx:0,ty:0,dir:0,carry:0,step:0};
+const guests=[];let receptionistQueue=0,spawnTimer=1.5,toast=[],particles=[],time=0,soundOn=true;
+const keys={};addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();keys[e.key.toLowerCase()]=true});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+let pointer=null,joy=null;
+canvas.addEventListener('pointerdown',e=>{if(e.target!==canvas)return;canvas.setPointerCapture(e.pointerId);pointer=e.pointerId;joy={sx:e.clientX,sy:e.clientY,x:e.clientX,y:e.clientY};});
+canvas.addEventListener('pointermove',e=>{if(pointer===e.pointerId&&joy){joy.x=e.clientX;joy.y=e.clientY}});
+function release(e){if(pointer===e.pointerId){pointer=null;joy=null}}
+canvas.addEventListener('pointerup',release);canvas.addEventListener('pointercancel',release);
+let audioCtx=null;
+function tone(freq=700,dur=.08,type='sine',vol=.045){if(!soundOn)return;try{audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();let o=audioCtx.createOscillator(),g=audioCtx.createGain();o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(vol,audioCtx.currentTime);g.gain.exponentialRampToValueAtTime(.001,audioCtx.currentTime+dur);o.connect(g);g.connect(audioCtx.destination);o.start();o.stop(audioCtx.currentTime+dur)}catch(e){}}
+function money(n,x,y){save.cash+=n;persist();toast.push({text:'+ $'+n,x,y,life:1,color:'#24a85c'});tone(920,.12,'triangle')}
+function notify(t){toast.push({text:t,x:W/2,y:H*.28,life:1.6,color:'#fff'});tone(640,.12)}
+function burst(x,y){for(let i=0;i<28;i++)particles.push({x,y,vx:(Math.random()-.5)*180,vy:(Math.random()-.8)*180,life:1,c:['#ffcf55','#ff7d8d','#5ed4ad','#78aaff'][i%4]});tone(950,.25,'triangle')}
+function ui(){
+ $('cash').textContent=Math.floor(save.cash);$('stars').textContent='★'.repeat(save.stars);
+ let q=save.served===0?'Đón vị khách đầu tiên':save.rooms<2?'Mở khóa phòng số 2':!save.cleaner?'Thuê nhân viên dọn phòng':!save.cafe?'Mở quầy cafe':!save.pool?'Mở hồ bơi':'Nâng khách sạn lên '+(save.stars+1)+' sao';
+ $('quest').textContent=q;
+ renderShop();
+}
+function renderShop(){
+ const hr=[['cleaner','Nhân viên dọn phòng','Tự tìm phòng bẩn, lấy giấy và dọn phòng.',250],['receptionist','Nhân viên lễ tân','Tự làm thủ tục nhận phòng tại quầy.',300],['cleanerLv','Nâng cấp đội ngũ','Tăng tốc độ làm việc của nhân viên.',180]];
+ $('hrItems').innerHTML=hr.map(([id,n,d,c])=>`<div class="shoprow"><div><b>${n}</b><small>${d}</small></div><button class="buy" data-buy="${id}" ${((id==='cleaner'&&save.cleaner)||(id==='receptionist'&&save.receptionist)||save.cash<c)?'disabled':''}>${id==='cleaner'&&save.cleaner||id==='receptionist'&&save.receptionist?'Đã thuê':'$'+c}</button></div>`).join('');
+ const up=[['speed','Tốc độ quản lý','Di chuyển nhanh hơn.',120+save.speed*90],['capacity','Sức chứa trên tay','Mang thêm cuộn giấy vệ sinh.',150+save.capacity*100],['rate','Giá phòng & tiền tip','Tăng thu nhập mỗi lượt khách.',180+save.rate*130],['stars','Nâng sao khách sạn','Tăng giá dịch vụ toàn khách sạn.',350*save.stars],['cafe','Quầy cafe & ăn nhẹ','Khách ghé mua đồ uống và để lại tip.',300],['pool','Hồ bơi thư giãn','Dịch vụ cao cấp, tăng doanh thu.',650],['parking','Bãi đỗ xe','Tăng lượng khách có thể ghé cùng lúc.',250]];
+ $('upItems').innerHTML=up.map(([id,n,d,c])=>`<div class="shoprow"><div><b>${n}</b><small>${d}</small></div><button class="buy" data-buy="${id}" ${((['cafe','pool','parking'].includes(id)&&save[id])||save.cash<c)?'disabled':''}>${['cafe','pool','parking'].includes(id)&&save[id]?'Đã mở':'$'+c}</button></div>`).join('');
+}
+function buy(id){
+ const costs={cleaner:250,receptionist:300,cleanerLv:180,speed:120+save.speed*90,capacity:150+save.capacity*100,rate:180+save.rate*130,stars:350*save.stars,cafe:300,pool:650,parking:250};
+ let c=costs[id];if(save.cash<c)return;
+ if(['cleaner','receptionist','cafe','pool','parking'].includes(id)&&save[id])return;
+ save.cash-=c;
+ if(id==='cleaner'||id==='receptionist'||id==='cafe'||id==='pool'||id==='parking')save[id]=true;
+ else if(id==='cleanerLv')save.cleanerLv++;
+ else if(id==='stars')save.stars++;
+ else save[id]++;
+ persist();notify('Đã nâng cấp thành công!');burst(W/2,H/2);
+}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-buy]');if(b)buy(b.dataset.buy);if(e.target.matches('[data-close]'))e.target.closest('.panel').classList.remove('open')});
+$('hrBtn').onclick=()=>$('hrPanel').classList.add('open');$('upBtn').onclick=()=>$('upPanel').classList.add('open');
+$('soundBtn').onclick=()=>{soundOn=!soundOn;$('soundBtn').textContent=soundOn?'🔊':'🔇'};
+$('hint').addEventListener('click',()=>{});
+function resetGame(){localStorage.removeItem('sunnyHotelSave');location.reload()}
+$('confirmReset').onclick=resetGame;
+let resetHold=0; // reset is available from the title badge context menu
+$('cash').parentElement.addEventListener('contextmenu',e=>{e.preventDefault();$('resetPanel').classList.add('open')});
+function world(){
+ const scale=Math.min(W/760,H/560),ox=(W-760*scale)/2,oy=(H-560*scale)/2;
+ return {scale,ox,oy};
+}
+function trans(){const {scale,ox,oy}=world();ctx.setTransform(D*scale,0,0,D*scale,D*ox,D*oy)}
+function floorTile(x,y,w,h,color,stroke){ctx.fillStyle=color;ctx.fillRect(x,y,w,h);if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.strokeRect(x,y,w,h)}}
+function block(x,y,w,h,top,side,depth=12){
+ ctx.save();ctx.shadowColor='#27304435';ctx.shadowBlur=10;ctx.shadowOffsetY=7;
+ ctx.fillStyle=side;ctx.beginPath();ctx.moveTo(x,y+h);ctx.lineTo(x+depth,y+h+depth*.55);ctx.lineTo(x+w+depth,y+h+depth*.55);ctx.lineTo(x+w,y+h);ctx.closePath();ctx.fill();
+ ctx.fillStyle=side;ctx.beginPath();ctx.moveTo(x+w,y);ctx.lineTo(x+w+depth,y+depth*.55);ctx.lineTo(x+w+depth,y+h+depth*.55);ctx.lineTo(x+w,y+h);ctx.closePath();ctx.fill();
+ ctx.fillStyle=top;ctx.fillRect(x,y,w,h);ctx.restore();
+}
+function zone(x,y,w,h,label,active=false){
+ ctx.save();ctx.setLineDash([6,5]);ctx.lineWidth=2;ctx.strokeStyle=active?'#ffe16a':'#fff';ctx.shadowColor=active?'#ffe16a':'#fff';ctx.shadowBlur=7;ctx.strokeRect(x,y,w,h);ctx.setLineDash([]);
+ ctx.fillStyle='#fff';ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.fillText(label,x+w/2,y+h/2+4);ctx.restore();
+}
+function drawRoom(r,i){
+ const x=330+(i%3)*135,y=70+Math.floor(i/3)*150;
+ r.wx=x;r.wy=y;
+ ctx.fillStyle='#b8794d';ctx.fillRect(x,y,122,132);
+ for(let yy=0;yy<132;yy+=22)for(let xx=0;xx<122;xx+=30){ctx.strokeStyle='#9d633e';ctx.lineWidth=1;ctx.strokeRect(x+xx,y+yy,30,22)}
+ block(x+7,y+7,108,5,'#f7d9a5','#c8a878',5);
+ block(x+18,y+29,67,42,r.dirty?'#d5a98a':'#fff1d7','#b48d72',8);
+ ctx.fillStyle='#f3f5fa';ctx.fillRect(x+23,y+33,23,14);ctx.fillRect(x+49,y+33,28,14);
+ ctx.fillStyle='#c87964';ctx.fillRect(x+18,y+66,67,5);
+ // Bathroom
+ ctx.fillStyle='#72cfc1';ctx.fillRect(x+88,y+76,27,48);
+ for(let a=0;a<2;a++)for(let b=0;b<3;b++){ctx.strokeStyle='#5bb6ad';ctx.strokeRect(x+88+a*13.5,y+76+b*16,13.5,16)}
+ ctx.fillStyle='#fff';ctx.beginPath();ctx.ellipse(x+101,y+90,8,6,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle=r.needsPaper?'#ee8a65':'#fff';ctx.fillRect(x+93,y+103,15,9);
+ if(r.unlocked){ctx.fillStyle='#3d7f5a';ctx.font='bold 10px system-ui';ctx.textAlign='left';ctx.fillText('★'.repeat(Math.min(5,save.stars)),x+7,y+121)}
+ if(r.occupied){ctx.fillStyle='#e9ad53';ctx.font='bold 11px system-ui';ctx.fillText('ĐANG Ở',x+7,y+15)}
+ else if(r.dirty||r.needsPaper){ctx.fillStyle='#e16e56';ctx.font='bold 10px system-ui';ctx.fillText('CẦN DỌN',x+7,y+15)}
+ else if(r.unlocked){ctx.fillStyle='#318f5d';ctx.font='bold 10px system-ui';ctx.fillText('SẴN SÀNG',x+7,y+15)}
+}
+function draw(){
+ ctx.setTransform(D,0,0,D,0,0);ctx.clearRect(0,0,W,H);trans();
+ // outdoor lawn and hotel footprint
+ ctx.fillStyle='#9bc99f';ctx.fillRect(0,0,760,560);
+ // lobby checker tiles
+ for(let y=35;y<535;y+=42)for(let x=20;x<315;x+=42)floorTile(x,y,42,42,((x+y)/42)%2?'#f6dfa9':'#fff0cb','#e6d5ad');
+ // reception desk
+ block(45,105,210,34,'#9a6244','#70432f',14);ctx.fillStyle='#f5d8aa';ctx.fillRect(54,111,190,19);ctx.fillStyle='#fff';ctx.font='bold 13px system-ui';ctx.fillText('SUNNY HOTEL',105,125);
+ zone(118,153,65,46,'LỄ TÂN',true);
+ // supply store
+ block(35,260,78,65,'#dfb56d','#a77b42',10);ctx.fillStyle='#fff4d7';ctx.font='bold 10px system-ui';ctx.fillText('KHO VẬT TƯ',40,284);ctx.fillText('🧻',64,309);zone(119,270,56,44,'LẤY GIẤY');
+ // housekeeping bed reset station
+ block(205,265,82,52,'#dba66e','#a46e49',10);ctx.fillStyle='#fff';ctx.font='bold 10px system-ui';ctx.fillText('GIẶT ỦI',222,294);zone(190,326,95,40,'DỌN GIƯỜNG');
+ // rooms
+ rooms.forEach((r,i)=>{if(r.unlocked)drawRoom(r,i);else{let x=330+(i%3)*135,y=70+Math.floor(i/3)*150;ctx.fillStyle='#a7b7a8';ctx.fillRect(x,y,122,132);zone(x+10,y+40,102,45,'MỞ KHÓA $'+r.cost)}});
+ // unlock extra amenities
+ if(save.cafe){block(35,390,100,54,'#e7a76d','#ad7046',12);ctx.fillStyle='#fff';ctx.font='bold 12px system-ui';ctx.fillText('☕ CAFE',60,420);zone(145,397,55,42,'PHỤC VỤ')}
+ else{zone(30,390,110,55,'MỞ CAFE $300')}
+ if(save.pool){ctx.fillStyle='#48c7d0';ctx.beginPath();ctx.roundRect(520,390,205,120,16);ctx.fill();for(let i=0;i<5;i++){ctx.strokeStyle='#a8f5ed';ctx.beginPath();ctx.moveTo(535,405+i*18);ctx.quadraticCurveTo(565,395+i*18,595,405+i*18);ctx.stroke()}ctx.fillStyle='#fff';ctx.font='bold 12px system-ui';ctx.fillText('HỒ BƠI',600,450);block(540,490,45,10,'#e9d2a6','#b69b6c',5);block(660,490,45,10,'#e9d2a6','#b69b6c',5)}
+ else zone(520,390,205,120,'MỞ HỒ BƠI $650');
+ if(save.parking){ctx.fillStyle='#777f83';ctx.fillRect(520,35,205,75);for(let i=0;i<3;i++){ctx.strokeStyle='#f8e9b6';ctx.setLineDash([7,5]);ctx.strokeRect(530+i*63,45,52,55)}ctx.setLineDash([]);ctx.fillStyle='#fff';ctx.font='bold 10px system-ui';ctx.fillText('PARKING',590,30)}
+ else zone(520,35,205,75,'MỞ BÃI ĐỖ $250');
+ // staff panels
+ zone(35,465,105,48,'NHÂN SỰ');zone(155,465,105,48,'NÂNG CẤP');
+ // guests
+ guests.forEach(g=>drawPerson(g.x,g.y,g.color,g.emoji,false));
+ // player
+ drawPerson(player.x,player.y,'#d94b50','',true);
+ if(player.carry>0){ctx.fillStyle='#fff';ctx.strokeStyle='#d7d7d7';ctx.lineWidth=1;for(let i=0;i<player.carry;i++){ctx.beginPath();ctx.arc(player.x+12+i*7,player.y-19-i*3,5,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.fillStyle='#e8a4a4';ctx.fillRect(player.x+9+i*7,player.y-21-i*3,6,2);ctx.fillStyle='#fff'}}
+ // cashier money stacks
+ if(save.served>0){for(let i=0;i<Math.min(5,save.served);i++){ctx.fillStyle='#4fbd78';ctx.fillRect(210+i*8,145-i*3,15,7);ctx.strokeStyle='#278b53';ctx.strokeRect(210+i*8,145-i*3,15,7)}}
+ ctx.restore();
+}
+function drawPerson(x,y,color,emoji,isPlayer){
+ ctx.save();ctx.shadowColor='#26304455';ctx.shadowBlur=8;ctx.shadowOffsetY=5;
+ ctx.fillStyle='#27304430';ctx.beginPath();ctx.ellipse(x,y+5,12,6,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle=isPlayer?'#b8323b':color;ctx.beginPath();ctx.roundRect(x-9,y-18,18,21,6);ctx.fill();
+ ctx.fillStyle='#f4c59e';ctx.beginPath();ctx.arc(x,y-24,8,0,Math.PI*2);ctx.fill();
+ if(isPlayer){ctx.fillStyle='#d93642';ctx.beginPath();ctx.arc(x,y-29,8,Math.PI,Math.PI*2);ctx.fill();ctx.fillRect(x-7,y-29,14,3)}
+ else if(emoji){ctx.font='14px system-ui';ctx.textAlign='center';ctx.fillText(emoji,x,y-39)}
+ ctx.restore();
+}
+function playerMove(dt){
+ let dx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0),dy=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0);
+ if(joy){let jx=joy.x-joy.sx,jy=joy.y-joy.sy,l=Math.hypot(jx,jy);if(l>7){dx=jx/l;dy=jy/l}}
+ let l=Math.hypot(dx,dy);if(l){dx/=l;dy/=l;player.x+=dx*135*save.speed*dt;player.y+=dy*135*save.speed*dt;player.dir=Math.atan2(dy,dx);player.step+=dt;if(player.step>.34){tone(120,.025,'sine',.012);player.step=0}}
+ player.x=Math.max(15,Math.min(745,player.x));player.y=Math.max(20,Math.min(535,player.y));
+}
+function near(x,y,px,py,r=35){return Math.hypot(x-px,y-py)<r}
+function update(dt){
+ time+=dt;playerMove(dt);
+ // spawn visitors, capacity increases with rooms and parking
+ spawnTimer-=dt;let cap=save.parking?5:3;
+ if(spawnTimer<=0&&guests.length<cap){guests.push({x:285,y:178+Math.random()*65,color:['#4389c8','#a66acb','#e7a04c','#5cae8c'][Math.floor(Math.random()*4)],emoji:'🙂',state:'queue',timer:0,target:null});spawnTimer=5.5}
+ guests.forEach((g,idx)=>{
+  if(g.state==='queue'){g.x+=(205-g.x)*dt*.9;g.y+=(188+idx*24-g.y)*dt*.9;g.timer+=dt;if(g.timer>10)g.emoji='😕';
+   if((save.receptionist||near(player.x,player.y,150,174,40))&&rooms.some(r=>r.unlocked&&!r.occupied&&!r.dirty&&!r.needsPaper)){
+    let r=rooms.find(r=>r.unlocked&&!r.occupied&&!r.dirty&&!r.needsPaper);r.occupied=true;r.guest=g;r.timer=0;g.target=r;g.state='room';g.emoji='🙂';save.served++;let reward=35*save.rate*save.stars;money(reward,150,150);
+   }
+  }else if(g.state==='room'){g.x+=(g.target.wx+65-g.x)*dt*.55;g.y+=(g.target.wy+65-g.y)*dt*.55;g.timer+=dt;if(g.timer>13){g.state='leave';g.target.occupied=false;g.target.dirty=true;g.target.needsPaper=true;g.target.guest=null}}
+  else if(g.state==='leave'){g.x+=(290-g.x)*dt*.8;g.y+=(200-g.y)*dt*.8;if(g.x>280){guests.splice(idx,1)}}
+ });
+ // player takes toilet rolls from store
+ if(near(player.x,player.y,145,292,36)&&player.carry<save.capacity){player.carry=save.capacity;tone(520);notify('Đã lấy giấy vệ sinh')}
+ // clean bed at laundry station; refill paper at each bathroom
+ rooms.forEach(r=>{
+  if(!r.unlocked)return;
+  if(r.needsPaper&&player.carry>0&&near(player.x,player.y,r.wx+101,r.wy+108,28)){r.needsPaper=false;player.carry--;tone(700);notify('Đã nạp giấy vệ sinh')}
+  if(r.dirty&&near(player.x,player.y,r.wx+50,r.wy+52,36)){r.dirty=false;r.clean=1;tone(820);notify('Đã dọn giường - phòng sẵn sàng')}
+ });
+ // Cleaner AI handles nearest dirty room and supply
+ if(save.cleaner){let r=rooms.find(r=>r.unlocked&&(r.dirty||r.needsPaper));if(r){r.ai=(r.ai||0)+dt;if(r.ai>5/save.cleanerLv){r.dirty=false;r.needsPaper=false;r.ai=0;tone(740,.08);}}}
+ // cafe tips
+ if(save.cafe&&Math.random()<dt*.035){money(12*save.rate,90,410)}
+ // pool premium service
+ if(save.pool&&Math.random()<dt*.018){money(45*save.rate,620,450)}
+ // unlocked rooms purchase zones
+ rooms.forEach((r,i)=>{if(!r.unlocked&&near(player.x,player.y,390+(i%3)*135,130+Math.floor(i/3)*150,55)&&save.cash>=r.cost){save.cash-=r.cost;r.unlocked=true;save.rooms=Math.max(save.rooms,i+1);persist();notify('Đã mở '+r.label+'!');burst(W/2,H/2)}});
+ // unlock amenity zones by walking onto the sign
+ if(!save.cafe&&near(player.x,player.y,85,420,55)&&save.cash>=300){save.cash-=300;save.cafe=true;persist();burst(W/2,H/2)}
+ if(!save.pool&&near(player.x,player.y,620,450,85)&&save.cash>=650){save.cash-=650;save.pool=true;persist();burst(W/2,H/2)}
+ if(!save.parking&&near(player.x,player.y,620,75,70)&&save.cash>=250){save.cash-=250;save.parking=true;persist();burst(W/2,H/2)}
+ if(near(player.x,player.y,85,490,50))$('hrPanel').classList.add('open');
+ if(near(player.x,player.y,205,490,50))$('upPanel').classList.add('open');
+ toast.forEach(t=>{t.life-=dt;t.y-=25*dt});toast=toast.filter(t=>t.life>0);
+ particles.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=100*dt;p.life-=dt});particles=particles.filter(p=>p.life>0);
+}
+function drawOverlay(){
+ fctx.clearRect(0,0,W,H);
+ toast.forEach(t=>{fctx.globalAlpha=Math.min(1,t.life);fctx.fillStyle=t.color;fctx.font='bold 16px system-ui';fctx.textAlign='center';fctx.fillText(t.text,t.x,t.y)});
+ particles.forEach(p=>{fctx.globalAlpha=p.life;fctx.fillStyle=p.c;fctx.fillRect(p.x,p.y,5,5)});fctx.globalAlpha=1;
+ if(joy){fctx.globalAlpha=.55;fctx.strokeStyle='#fff';fctx.lineWidth=3;fctx.beginPath();fctx.arc(joy.sx,joy.sy,42,0,Math.PI*2);fctx.stroke();let dx=joy.x-joy.sx,dy=joy.y-joy.sy,l=Math.hypot(dx,dy),k=Math.min(28,l)/(l||1);fctx.fillStyle='#fff';fctx.beginPath();fctx.arc(joy.sx+dx*k,joy.sy+dy*k,15,0,Math.PI*2);fctx.fill();fctx.globalAlpha=1}
+}
+let last=performance.now();function loop(now){let dt=Math.min(.04,(now-last)/1000);last=now;update(dt);draw();drawOverlay();requestAnimationFrame(loop)}
+ui();requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
